@@ -38,12 +38,17 @@ impl Config {
         }
 
         let config = Self::default();
+        config.save()?;
+        Ok(config)
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        let path = path()?;
         fs::create_dir_all(path.parent().expect("config path has a parent"))?;
         fs::write(
             &path,
-            toml::to_string_pretty(&config).map_err(io::Error::other)?,
-        )?;
-        Ok(config)
+            toml::to_string_pretty(self).map_err(io::Error::other)?,
+        )
     }
 }
 

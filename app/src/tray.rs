@@ -1,6 +1,6 @@
 //! Tray icon: shows the status by colour, toggles suppression on left click, menu on right click.
 
-use crate::audio::Engine;
+use crate::audio::{self, Engine};
 use crate::config::{self, Config};
 use std::error::Error;
 use std::mem::MaybeUninit;
@@ -9,7 +9,10 @@ use std::process::Command;
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use std::time::{Duration, Instant};
+use tray_icon::menu::{
+    CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, MSG, SetTimer, TranslateMessage,
@@ -17,8 +20,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 /// How often the tray checks the audio threads for errors.
 const STATUS_POLL_MS: u32 = 500;
+/// While something is wrong (e.g. the headset is unplugged), how often to try starting again.
+const RETRY_INTERVAL: Duration = Duration::from_secs(2);
 const ICON_SIZE: u32 = 32;
 const SETTINGS_EDITOR: &str = "notepad.exe";
+const DEFAULT_MIC_LABEL: &str = "Windows varsayılanı";
 /// Windows cuts tray tooltips at 128 characters.
 const TOOLTIP_MAX_CHARS: usize = 120;
 
@@ -46,31 +52,44 @@ impl Status {
         let text = match self {
             Status::On(mic) => format!("Usul: açık\n{mic}"),
             Status::Off(mic) => format!("Usul: kapalı, ses temizlenmeden geçiyor\n{mic}"),
-            Status::Error(reason) => format!("Usul: sorun var\n{reason}"),
+            Status::Error(reason) => format!("Usul: sorun var, yeniden deneniyor\n{reason}"),
         };
         text.chars().take(TOOLTIP_MAX_CHARS).collect()
     }
 }
 
+/// A microphone choice in the menu. An empty name means the Windows default microphone.
+struct MicChoice {
+    item: CheckMenuItem,
+    name: String,
+}
+
 struct App {
     tray: TrayIcon,
     toggle: CheckMenuItem,
+    mic_menu: Submenu,
+    mics: Vec<MicChoice>,
+    /// The microphone names and the selection the menu was last built from; `None` forces a rebuild.
+    mic_menu_state: Option<(Vec<String>, String)>,
     restart_id: MenuId,
     settings_id: MenuId,
     quit_id: MenuId,
     denoise: Arc<AtomicBool>,
     engine: Result<Engine, String>,
+    last_start: Instant,
     shown: Option<Status>,
 }
 
 pub fn run() -> Result<(), Box<dyn Error>> {
     let toggle = CheckMenuItem::new("Gürültü bastırma", true, true, None);
+    let mic_menu = Submenu::new("Mikrofon", true);
     let restart = MenuItem::new("Yeniden başlat", true, None);
     let settings = MenuItem::new("Ayarları aç", true, None);
     let quit = MenuItem::new("Çıkış", true, None);
     let menu = Menu::new();
     menu.append_items(&[
         &toggle,
+        &mic_menu,
         &PredefinedMenuItem::separator(),
         &restart,
         &settings,
@@ -90,10 +109,15 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         settings_id: settings.id().clone(),
         quit_id: quit.id().clone(),
         toggle,
+        mic_menu,
+        mics: Vec::new(),
+        mic_menu_state: None,
         engine: start_engine(&denoise),
+        last_start: Instant::now(),
         denoise,
         shown: None,
     };
+    app.rebuild_mic_menu();
     app.refresh();
 
     // SAFETY: a thread timer with no window posts WM_TIMER to this thread's queue, which keeps
@@ -131,8 +155,9 @@ impl App {
             if event.id == *self.toggle.id() {
                 self.set_denoise(self.toggle.is_checked());
             } else if event.id == self.restart_id {
-                self.engine = Err(String::new()); // release the devices before reopening them
-                self.engine = start_engine(&self.denoise);
+                self.restart();
+            } else if let Some(name) = self.mic_named_by(&event.id) {
+                self.choose_mic(name);
             } else if event.id == self.settings_id {
                 open_settings();
             } else if event.id == self.quit_id {
@@ -145,8 +170,75 @@ impl App {
         {
             self.engine = Err(reason);
         }
+        if self.engine.is_err() && self.last_start.elapsed() >= RETRY_INTERVAL {
+            self.restart();
+        }
         self.refresh();
         true
+    }
+
+    /// Reopens the devices with the current settings and refreshes the microphone list.
+    fn restart(&mut self) {
+        self.engine = Err(String::new()); // release the devices before reopening them
+        self.engine = start_engine(&self.denoise);
+        self.last_start = Instant::now();
+        self.rebuild_mic_menu();
+    }
+
+    fn mic_named_by(&self, id: &MenuId) -> Option<String> {
+        self.mics
+            .iter()
+            .find(|mic| mic.item.id() == id)
+            .map(|mic| mic.name.clone())
+    }
+
+    fn choose_mic(&mut self, name: String) {
+        match Config::load_or_create() {
+            Ok(mut config) => {
+                config.input_device = name;
+                if let Err(err) = config.save() {
+                    self.engine = Err(format!("Ayar dosyası kaydedilemedi: {err}"));
+                    return;
+                }
+                // Clicking flips the item's tick by itself, so the menu is always redrawn.
+                self.mic_menu_state = None;
+                self.restart();
+            }
+            Err(err) => self.engine = Err(format!("Ayar dosyası okunamadı: {err}")),
+        }
+    }
+
+    /// Lists the microphones that are plugged in now and ticks the one in the settings.
+    /// Left alone when nothing changed, so retries do not disturb a menu the user has open.
+    fn rebuild_mic_menu(&mut self) {
+        let selected = Config::load_or_create()
+            .map(|config| config.input_device)
+            .unwrap_or_default();
+        let state = (audio::microphones(), selected);
+        if self.mic_menu_state.as_ref() == Some(&state) {
+            return;
+        }
+        for mic in self.mics.drain(..) {
+            let _ = self.mic_menu.remove(&mic.item);
+        }
+        // Index 0 is the Windows default, then the microphones in list order.
+        let ticked = if state.1.is_empty() {
+            Some(0)
+        } else {
+            audio::matching_name(&state.0, &state.1).map(|index| index + 1)
+        };
+        let names = std::iter::once(String::new()).chain(state.0.iter().cloned());
+        for (index, name) in names.enumerate() {
+            let label = if name.is_empty() {
+                DEFAULT_MIC_LABEL
+            } else {
+                &name
+            };
+            let item = CheckMenuItem::new(label, true, ticked == Some(index), None);
+            let _ = self.mic_menu.append(&item);
+            self.mics.push(MicChoice { item, name });
+        }
+        self.mic_menu_state = Some(state);
     }
 
     fn set_denoise(&self, on: bool) {

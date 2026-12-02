@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod cable;
 mod config;
 mod denoiser;
 mod pipeline;
