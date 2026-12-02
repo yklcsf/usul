@@ -13,5 +13,6 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) standardına 
 - Mikrofon, sanal kablo ve bastırma gücü için ayar dosyası.
 - Tepsi menüsünden mikrofon seçimi. Böylece sanal mikrofon Windows'un varsayılan mikrofonu yapılabilir.
 - Usul aynı anda yalnızca bir kez açılabilir.
+- Tepsi menüsünde "Windows açılışında başlat" seçeneği.
 - Kulaklık çıkarılıp takılınca ya da sanal kablo bir süre kullanılamazsa Usul kendiliğinden toparlanır. Yeniden başlatmaya gerek kalmaz.
 - Ekran paylaşımı ve kayıt programları sesini ikinci kez yakalamaz. Örneğin Discord'da tüm ekran paylaşılırken sesin karşı tarafa iki kez gitmez.

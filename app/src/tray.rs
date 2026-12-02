@@ -1,6 +1,7 @@
 //! Tray icon: shows the status by colour, toggles suppression on left click, menu on right click.
 
 use crate::audio::{self, Engine};
+use crate::autostart;
 use crate::config::{self, Config};
 use std::error::Error;
 use std::mem::MaybeUninit;
@@ -68,6 +69,7 @@ struct App {
     tray: TrayIcon,
     toggle: CheckMenuItem,
     mic_menu: Submenu,
+    autostart: CheckMenuItem,
     mics: Vec<MicChoice>,
     /// The microphone names and the selection the menu was last built from; `None` forces a rebuild.
     mic_menu_state: Option<(Vec<String>, String)>,
@@ -83,6 +85,12 @@ struct App {
 pub fn run() -> Result<(), Box<dyn Error>> {
     let toggle = CheckMenuItem::new("Gürültü bastırma", true, true, None);
     let mic_menu = Submenu::new("Mikrofon", true);
+    let autostart = CheckMenuItem::new(
+        "Windows açılışında başlat",
+        true,
+        autostart::is_enabled(),
+        None,
+    );
     let restart = MenuItem::new("Yeniden başlat", true, None);
     let settings = MenuItem::new("Ayarları aç", true, None);
     let quit = MenuItem::new("Çıkış", true, None);
@@ -91,6 +99,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         &toggle,
         &mic_menu,
         &PredefinedMenuItem::separator(),
+        &autostart,
         &restart,
         &settings,
         &PredefinedMenuItem::separator(),
@@ -110,6 +119,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         quit_id: quit.id().clone(),
         toggle,
         mic_menu,
+        autostart,
         mics: Vec::new(),
         mic_menu_state: None,
         engine: start_engine(&denoise),
@@ -154,6 +164,8 @@ impl App {
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             if event.id == *self.toggle.id() {
                 self.set_denoise(self.toggle.is_checked());
+            } else if event.id == *self.autostart.id() {
+                self.set_autostart(self.autostart.is_checked());
             } else if event.id == self.restart_id {
                 self.restart();
             } else if let Some(name) = self.mic_named_by(&event.id) {
@@ -239,6 +251,13 @@ impl App {
             self.mics.push(MicChoice { item, name });
         }
         self.mic_menu_state = Some(state);
+    }
+
+    /// Clicking has already flipped the tick; it is put back if Windows refuses the change.
+    fn set_autostart(&self, on: bool) {
+        if autostart::set(on).is_err() {
+            self.autostart.set_checked(!on);
+        }
     }
 
     fn set_denoise(&self, on: bool) {

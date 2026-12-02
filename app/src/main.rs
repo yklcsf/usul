@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod autostart;
 mod cable;
 mod config;
 mod denoiser;
@@ -56,6 +57,7 @@ fn show_message(text: &str) {
     }
 }
 
+/// A NUL-terminated UTF-16 copy of `text`, as Windows APIs expect.
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
