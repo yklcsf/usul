@@ -1,0 +1,9 @@
+# Normalize line endings in the repository; check out with native endings.
+* text=auto
+
+# Binary files: never touch line endings or try to diff/merge them.
+*.onnx binary
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.wav  binary

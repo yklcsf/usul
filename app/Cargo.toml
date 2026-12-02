@@ -1,0 +1,16 @@
+[package]
+name = "usul"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+audioadapter-buffers = "5.2"
+cpal = { version = "0.18.2", features = ["realtime"] }
+ort = "2.0.0-rc.15"
+realfft = "3.5.1"
+rtrb = "0.4.1"
+rubato = "5.1.0"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+tray-icon = "0.27.0"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
