@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "usul"
-version = "0.1.0"
+version = "27.1.0-pre1"
 dependencies = [
  "audioadapter-buffers",
  "cpal",

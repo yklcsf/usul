@@ -7,6 +7,7 @@ mod cable;
 mod clock;
 mod config;
 mod denoiser;
+mod log;
 mod pipeline;
 mod tray;
 
@@ -26,9 +27,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    log::init();
     match tray::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
+            log::write(&format!("could not start: {err}"));
             show_message(&format!("Usul başlatılamadı: {err}"));
             ExitCode::FAILURE
         }

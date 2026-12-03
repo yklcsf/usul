@@ -5,7 +5,9 @@
 //! therefore opened in exclusive mode, which bypasses the mixer. If Windows refuses exclusive
 //! access, the shared mixer is used so the voice still gets through.
 
+use crate::log;
 use std::error::Error;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
@@ -77,10 +79,25 @@ impl Cable {
                         return;
                     }
                 };
+                log::write(&format!(
+                    "cable: {} mode, {} bit, {} Hz, {} channels",
+                    if stream.exclusive {
+                        "exclusive"
+                    } else {
+                        "shared"
+                    },
+                    stream.kind.container_bits(),
+                    stream.rate,
+                    stream.channels
+                ));
                 let _ = ready_tx.send(Ok((stream.rate, stream.channels)));
                 let Ok(fill) = start_rx.recv() else { return };
-                if let Err(err) = stream.run(fill, &thread_running) {
-                    on_error(format!("Sanal kablo hatası: {err}"));
+                // A panic would otherwise end playback silently; reporting it lets the tray
+                // restart everything.
+                match panic::catch_unwind(AssertUnwindSafe(|| stream.run(fill, &thread_running))) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => on_error(format!("Sanal kablo hatası: {err}")),
+                    Err(_) => on_error(log::CRASH_MESSAGE.to_owned()),
                 }
             })
         });

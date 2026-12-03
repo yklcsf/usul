@@ -53,8 +53,11 @@ impl Config {
 }
 
 pub fn path() -> io::Result<PathBuf> {
+    Ok(dir()?.join(CONFIG_FILE_NAME))
+}
+
+/// Usul's folder in the user's AppData, holding the settings and the log.
+pub fn dir() -> io::Result<PathBuf> {
     let app_data = env::var_os("APPDATA").ok_or_else(|| io::Error::other("APPDATA is not set"))?;
-    Ok(PathBuf::from(app_data)
-        .join(APP_DIR_NAME)
-        .join(CONFIG_FILE_NAME))
+    Ok(PathBuf::from(app_data).join(APP_DIR_NAME))
 }

@@ -4,10 +4,12 @@ use crate::cable::Cable;
 use crate::clock::ClockMatch;
 use crate::config::Config;
 use crate::denoiser::Denoiser;
+use crate::log;
 use crate::pipeline::Pipeline;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, ErrorKind, SampleFormat, Stream, SupportedStreamConfig};
 use std::error::Error;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -83,18 +85,26 @@ impl Engine {
                 );
                 cleaned.clear();
                 let queued = capacity - producer.slots();
-                // A full queue means playback stopped; dropping samples is the only option.
-                let result = pipeline
-                    .push(&mono, denoise.load(Ordering::Relaxed), |sample| {
-                        cleaned.push(sample);
-                    })
-                    .and_then(|()| {
-                        clock.push(&cleaned, queued, |sample| {
-                            let _ = producer.push(sample);
+                // A panic here would otherwise stop the voice silently; reporting it lets the
+                // tray restart everything.
+                let result = panic::catch_unwind(AssertUnwindSafe(|| {
+                    pipeline
+                        .push(&mono, denoise.load(Ordering::Relaxed), |sample| {
+                            cleaned.push(sample);
                         })
-                    });
-                if let Err(err) = result {
-                    record(&processing_failure, format!("İşleme hatası: {err}"));
+                        .and_then(|()| {
+                            clock.push(&cleaned, queued, |sample| {
+                                // A full queue means playback stopped; dropping is the only option.
+                                let _ = producer.push(sample);
+                            })
+                        })
+                }));
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => {
+                        record(&processing_failure, format!("İşleme hatası: {err}"));
+                    }
+                    Err(_) => record(&processing_failure, log::CRASH_MESSAGE.to_owned()),
                 }
             },
             record_fatal(Arc::clone(&failure), "Mikrofon"),
@@ -114,6 +124,9 @@ impl Engine {
             }
         }));
         input_stream.play()?;
+        log::write(&format!(
+            "microphone: {input_name}, {input_rate} Hz, {input_channels} channels"
+        ));
         Ok(Self {
             _input: input_stream,
             _cable: cable,

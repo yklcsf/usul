@@ -3,6 +3,7 @@
 use crate::audio::{self, Engine};
 use crate::autostart;
 use crate::config::{self, Config};
+use crate::log;
 use std::error::Error;
 use std::mem::MaybeUninit;
 use std::path::PathBuf;
@@ -49,13 +50,16 @@ impl Status {
         }
     }
 
-    fn tooltip(&self) -> String {
-        let text = match self {
+    fn text(&self) -> String {
+        match self {
             Status::On(mic) => format!("Usul: açık\n{mic}"),
             Status::Off(mic) => format!("Usul: kapalı, ses temizlenmeden geçiyor\n{mic}"),
             Status::Error(reason) => format!("Usul: sorun var, yeniden deneniyor\n{reason}"),
-        };
-        text.chars().take(TOOLTIP_MAX_CHARS).collect()
+        }
+    }
+
+    fn tooltip(&self) -> String {
+        self.text().chars().take(TOOLTIP_MAX_CHARS).collect()
     }
 }
 
@@ -75,6 +79,7 @@ struct App {
     mic_menu_state: Option<(Vec<String>, String)>,
     restart_id: MenuId,
     settings_id: MenuId,
+    log_id: MenuId,
     quit_id: MenuId,
     denoise: Arc<AtomicBool>,
     engine: Result<Engine, String>,
@@ -93,6 +98,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     );
     let restart = MenuItem::new("Yeniden başlat", true, None);
     let settings = MenuItem::new("Ayarları aç", true, None);
+    let log_item = MenuItem::new("Günlüğü aç", true, None);
     let quit = MenuItem::new("Çıkış", true, None);
     let menu = Menu::new();
     menu.append_items(&[
@@ -102,6 +108,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         &autostart,
         &restart,
         &settings,
+        &log_item,
         &PredefinedMenuItem::separator(),
         &quit,
     ])?;
@@ -116,6 +123,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         tray,
         restart_id: restart.id().clone(),
         settings_id: settings.id().clone(),
+        log_id: log_item.id().clone(),
         quit_id: quit.id().clone(),
         toggle,
         mic_menu,
@@ -172,6 +180,8 @@ impl App {
                 self.choose_mic(name);
             } else if event.id == self.settings_id {
                 open_settings();
+            } else if event.id == self.log_id {
+                open_log();
             } else if event.id == self.quit_id {
                 return false;
             }
@@ -255,7 +265,8 @@ impl App {
 
     /// Clicking has already flipped the tick; it is put back if Windows refuses the change.
     fn set_autostart(&self, on: bool) {
-        if autostart::set(on).is_err() {
+        if let Err(err) = autostart::set(on) {
+            log::write(&format!("start with Windows could not be changed: {err}"));
             self.autostart.set_checked(!on);
         }
     }
@@ -283,6 +294,7 @@ impl App {
         }
         let _ = self.tray.set_icon(Some(dot_icon(status.color())));
         let _ = self.tray.set_tooltip(Some(status.tooltip()));
+        log::write(&status.text().replace('\n', " | "));
         self.shown = Some(status);
     }
 }
@@ -296,6 +308,12 @@ fn start_engine(denoise: &Arc<AtomicBool>) -> Result<Engine, String> {
 fn open_settings() {
     if let Ok(path) = config::path() {
         let _ = Config::load_or_create(); // make sure there is a file to open
+        let _ = Command::new(SETTINGS_EDITOR).arg::<PathBuf>(path).spawn();
+    }
+}
+
+fn open_log() {
+    if let Ok(path) = log::path() {
         let _ = Command::new(SETTINGS_EDITOR).arg::<PathBuf>(path).spawn();
     }
 }
