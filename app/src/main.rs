@@ -7,6 +7,7 @@ mod cable;
 mod clock;
 mod config;
 mod denoiser;
+mod icon;
 mod log;
 mod pipeline;
 mod tray;

@@ -3,6 +3,7 @@
 use crate::audio::{self, Engine};
 use crate::autostart;
 use crate::config::{self, Config};
+use crate::icon;
 use crate::log;
 use std::error::Error;
 use std::mem::MaybeUninit;
@@ -24,7 +25,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const STATUS_POLL_MS: u32 = 500;
 /// While something is wrong (e.g. the headset is unplugged), how often to try starting again.
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
-const ICON_SIZE: u32 = 32;
 const SETTINGS_EDITOR: &str = "notepad.exe";
 const DEFAULT_MIC_LABEL: &str = "Windows varsayılanı";
 /// Windows cuts tray tooltips at 128 characters.
@@ -292,7 +292,7 @@ impl App {
         if self.shown.as_ref() == Some(&status) {
             return;
         }
-        let _ = self.tray.set_icon(Some(dot_icon(status.color())));
+        let _ = self.tray.set_icon(Some(status_icon(status.color())));
         let _ = self.tray.set_tooltip(Some(status.tooltip()));
         log::write(&status.text().replace('\n', " | "));
         self.shown = Some(status);
@@ -318,18 +318,7 @@ fn open_log() {
     }
 }
 
-/// A filled, anti-aliased circle in the given colour.
-fn dot_icon([red, green, blue]: [u8; 3]) -> Icon {
-    let center = ICON_SIZE as f32 / 2.0;
-    let radius = center - 2.0;
-    let mut rgba = Vec::with_capacity((ICON_SIZE * ICON_SIZE * 4) as usize);
-    for y in 0..ICON_SIZE {
-        for x in 0..ICON_SIZE {
-            let distance =
-                ((x as f32 + 0.5 - center).powi(2) + (y as f32 + 0.5 - center).powi(2)).sqrt();
-            let coverage = (radius + 0.5 - distance).clamp(0.0, 1.0);
-            rgba.extend_from_slice(&[red, green, blue, (coverage * 255.0) as u8]);
-        }
-    }
-    Icon::from_rgba(rgba, ICON_SIZE, ICON_SIZE).expect("icon buffer matches its size")
+fn status_icon(color: [u8; 3]) -> Icon {
+    Icon::from_rgba(icon::rgba(color), icon::SIZE, icon::SIZE)
+        .expect("icon buffer matches its size")
 }
