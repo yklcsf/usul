@@ -30,9 +30,8 @@ const DEFAULT_MIC_LABEL: &str = "Windows varsayılanı";
 /// Windows cuts tray tooltips at 128 characters.
 const TOOLTIP_MAX_CHARS: usize = 120;
 
-const COLOR_ON: [u8; 3] = [0x2E, 0xA0, 0x43];
-const COLOR_OFF: [u8; 3] = [0xD2, 0x99, 0x22];
-const COLOR_ERROR: [u8; 3] = [0xDA, 0x36, 0x33];
+/// Tray icons are drawn at this size; Windows scales them to the screen.
+const ICON_SIZE: u32 = 32;
 
 #[derive(Clone, PartialEq)]
 enum Status {
@@ -44,9 +43,9 @@ enum Status {
 impl Status {
     fn color(&self) -> [u8; 3] {
         match self {
-            Status::On(_) => COLOR_ON,
-            Status::Off(_) => COLOR_OFF,
-            Status::Error(_) => COLOR_ERROR,
+            Status::On(_) => icon::COLOR_ON,
+            Status::Off(_) => icon::COLOR_OFF,
+            Status::Error(_) => icon::COLOR_ERROR,
         }
     }
 
@@ -319,6 +318,6 @@ fn open_log() {
 }
 
 fn status_icon(color: [u8; 3]) -> Icon {
-    Icon::from_rgba(icon::rgba(color), icon::SIZE, icon::SIZE)
+    Icon::from_rgba(icon::rgba(color, ICON_SIZE), ICON_SIZE, ICON_SIZE)
         .expect("icon buffer matches its size")
 }

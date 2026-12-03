@@ -1,11 +1,16 @@
-//! Usul's tray icon, drawn in code: a disc in the status colour with one calm white sound wave
-//! that fades out at both ends, like a voice rising out of silence.
+//! Usul's icon, drawn in code: a disc in the status colour with one calm white sound wave that
+//! fades out at both ends, like a voice rising out of silence. The tray uses it at run time and
+//! the build script embeds it as the program's file icon, so there is one design to keep.
 
 use std::f32::consts::{PI, TAU};
 
-pub const SIZE: u32 = 32;
-/// Gap between the disc and the icon's edge, in pixels.
-const MARGIN: f32 = 1.0;
+/// Status colours: running, switched off, something wrong. The file icon uses the first.
+pub const COLOR_ON: [u8; 3] = [0x2E, 0xA0, 0x43];
+pub const COLOR_OFF: [u8; 3] = [0xD2, 0x99, 0x22];
+pub const COLOR_ERROR: [u8; 3] = [0xDA, 0x36, 0x33];
+
+/// Gap between the disc and the icon's edge, as a share of the icon size.
+const MARGIN: f32 = 1.0 / 32.0;
 /// Share of the disc's width the wave spans.
 const WAVE_WIDTH: f32 = 0.64;
 /// Height of the wave from crest to trough, as a share of the disc's radius.
@@ -16,16 +21,16 @@ const WAVE_COLOR: [u8; 3] = [0xFF, 0xFF, 0xFF];
 /// Points the wave is drawn through; plenty for a smooth curve at this size.
 const WAVE_POINTS: usize = 48;
 
-/// The icon in the given colour, as `SIZE` x `SIZE` RGBA pixels.
-pub fn rgba(color: [u8; 3]) -> Vec<u8> {
-    let center = SIZE as f32 / 2.0;
-    let radius = center - MARGIN;
+/// The icon in the given colour, as `size` x `size` RGBA pixels, top row first.
+pub fn rgba(color: [u8; 3], size: u32) -> Vec<u8> {
+    let center = size as f32 / 2.0;
+    let radius = center - size as f32 * MARGIN;
     let wave = wave_points(center, radius);
-    let half_stroke = SIZE as f32 * STROKE / 2.0;
+    let half_stroke = size as f32 * STROKE / 2.0;
 
-    let mut pixels = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
+    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
             let point = (x as f32 + 0.5, y as f32 + 0.5);
             let disc = coverage(radius - distance(point, (center, center)));
             let line = coverage(half_stroke - distance_to_path(point, &wave));
