@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 audioadapter-buffers = "5.2"
 cpal = { version = "0.18.2", features = ["realtime"] }
-ort = "2.0.0-rc.15"
+tract-onnx = { version = "0.23.11", default-features = false }
 realfft = "3.5.1"
 rtrb = "0.4.1"
 rubato = "5.1.0"
@@ -15,3 +15,7 @@ toml = "1.2.3"
 tray-icon = "0.27.0"
 windows = { version = "0.62", features = ["Win32_Devices_FunctionDiscovery", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+# Leave debug symbols out of the shipped file.
+strip = true

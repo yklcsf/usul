@@ -4,14 +4,15 @@
 //! Each hop slides a Hann-windowed `BLOCK_LEN` frame forward, the model turns the
 //! frame's magnitude spectrum into a mask, and the masked frames are overlap-added.
 
-use ort::environment::Environment;
-use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
-use ort::value::TensorRef;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use std::f32::consts::PI;
-use std::sync::{Arc, OnceLock};
+use std::io::Cursor;
+use std::sync::Arc;
+use tract_onnx::prelude::{
+    Framework, InferenceModelExt, IntoTValue, ShapeFact, Tensor, TractError, TractResult,
+    TypedSimplePlan, TypedSimpleState, tvec,
+};
 
 // Values from AMD's Default.anrcfg.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -30,9 +31,12 @@ const MODEL_BYTES: &[u8] = include_bytes!(concat!(
 ));
 
 pub struct Denoiser {
-    session: Session,
-    mask_output: String,
-    state_output: String,
+    /// The model with its working memory, reused for every hop.
+    model: TypedSimpleState,
+    /// Positions of the spectrum and state among the model's inputs, and of the mask and new
+    /// state among its outputs.
+    spectrum_input: usize,
+    mask_output: usize,
     state_shape: Vec<usize>,
     state: Vec<f32>,
     strength: f32,
@@ -48,20 +52,22 @@ pub struct Denoiser {
 }
 
 impl Denoiser {
-    pub fn new(strength: f32) -> ort::Result<Self> {
-        let session = Session::builder(environment()?)?
-            .with_optimization_level(GraphOptimizationLevel::Level3)?
-            .with_intra_threads(1)?
-            .commit_from_memory(MODEL_BYTES)?;
-
-        let state_shape = session
-            .inputs()
-            .iter()
-            .filter_map(|input| input.dtype().tensor_shape())
-            .find(|shape| shape.last() != Some(&(FREQ_BINS as i64)))
-            .map(|shape| shape.iter().map(|&dim| dim as usize).collect::<Vec<_>>())
-            .expect("model has a state input");
-        let (mask_output, state_output) = split_outputs(&session);
+    pub fn new(strength: f32) -> TractResult<Self> {
+        let model = tract_onnx::onnx()
+            .model_for_read(&mut Cursor::new(MODEL_BYTES))?
+            .into_optimized()?;
+        let input_shapes = (0..model.inputs.len())
+            .map(|index| concrete_shape(&model.input_fact(index)?.shape))
+            .collect::<TractResult<Vec<_>>>()?;
+        let output_shapes = (0..model.outputs.len())
+            .map(|index| concrete_shape(&model.output_fact(index)?.shape))
+            .collect::<TractResult<Vec<_>>>()?;
+        // The spectrum and the mask are the ones shaped like the spectrum.
+        let spectrum_input =
+            position_of_spectrum(&input_shapes).expect("model has a spectrum input");
+        let mask_output = position_of_spectrum(&output_shapes).expect("model has a mask output");
+        let state_shape = input_shapes[1 - spectrum_input].clone();
+        let model = TypedSimplePlan::new(model)?.spawn()?;
 
         let window = periodic_hann(BLOCK_LEN);
         let overlap_gain = window.iter().sum::<f32>() / HOP_LEN as f32;
@@ -70,9 +76,9 @@ impl Denoiser {
         let mut denoiser = Self {
             state: vec![0.0; state_shape.iter().product()],
             state_shape,
+            spectrum_input,
             mask_output,
-            state_output,
-            session,
+            model,
             strength,
             window,
             overlap_gain,
@@ -90,7 +96,7 @@ impl Denoiser {
 
     /// The first model run sets up memory and is far slower than the rest. Doing it here keeps
     /// that delay out of the audio thread, where it would cost a dropped buffer at startup.
-    fn warm_up(&mut self) -> ort::Result<()> {
+    fn warm_up(&mut self) -> TractResult<()> {
         let mut output = vec![0.0; HOP_LEN];
         self.process_hop(&vec![0.0; HOP_LEN], &mut output)?;
         self.state.fill(0.0);
@@ -100,7 +106,7 @@ impl Denoiser {
     }
 
     /// Denoises one hop. The output lags the input by `BLOCK_LEN - HOP_LEN` samples.
-    pub fn process_hop(&mut self, input: &[f32], output: &mut [f32]) -> ort::Result<()> {
+    pub fn process_hop(&mut self, input: &[f32], output: &mut [f32]) -> TractResult<()> {
         self.in_block.copy_within(HOP_LEN.., 0);
         self.in_block[BLOCK_LEN - HOP_LEN..].copy_from_slice(input);
 
@@ -115,12 +121,20 @@ impl Denoiser {
             *magnitude = bin.norm();
         }
 
-        let outputs = self.session.run(ort::inputs![
-            TensorRef::from_array_view(([1usize, 1, FREQ_BINS], &self.magnitude[..]))?,
-            TensorRef::from_array_view((self.state_shape.clone(), &self.state[..]))?,
-        ])?;
-        let (_, mask) = outputs[self.mask_output.as_str()].try_extract_tensor::<f32>()?;
-        let (_, new_state) = outputs[self.state_output.as_str()].try_extract_tensor::<f32>()?;
+        let spectrum = Tensor::from_shape(&[1, 1, FREQ_BINS], &self.magnitude)?.into_tvalue();
+        let state = Tensor::from_shape(&self.state_shape, &self.state)?.into_tvalue();
+        let inputs = if self.spectrum_input == 0 {
+            tvec!(spectrum, state)
+        } else {
+            tvec!(state, spectrum)
+        };
+        let outputs = self.model.run(inputs)?;
+        let mask = outputs[self.mask_output]
+            .try_as_plain_ram()?
+            .as_slice::<f32>()?;
+        let new_state = outputs[1 - self.mask_output]
+            .try_as_plain_ram()?
+            .as_slice::<f32>()?;
         self.state.copy_from_slice(new_state);
 
         for (bin, &value) in self.spectrum.iter_mut().zip(mask) {
@@ -145,35 +159,18 @@ impl Denoiser {
     }
 }
 
-/// ONNX Runtime allows a single environment per process, even after the first one is dropped,
-/// so it is created once and shared by every denoiser (for example after a restart).
-fn environment() -> ort::Result<&'static Environment> {
-    static ENVIRONMENT: OnceLock<Environment> = OnceLock::new();
-    if let Some(environment) = ENVIRONMENT.get() {
-        return Ok(environment);
-    }
-    let environment = ort::environment::init().with_name("usul").build()?;
-    Ok(ENVIRONMENT.get_or_init(|| environment))
+/// The model's tensors have fixed sizes; anything symbolic would be a different model.
+fn concrete_shape(shape: &ShapeFact) -> TractResult<Vec<usize>> {
+    shape
+        .as_concrete()
+        .map(<[usize]>::to_vec)
+        .ok_or_else(|| TractError::msg("model has a variable tensor size"))
 }
 
-/// Returns (mask output name, state output name). The mask is the one shaped like the spectrum.
-fn split_outputs(session: &Session) -> (String, String) {
-    let outputs = session.outputs();
-    let mask = outputs
+fn position_of_spectrum(shapes: &[Vec<usize>]) -> Option<usize> {
+    shapes
         .iter()
-        .find(|output| {
-            let last_dim = output
-                .dtype()
-                .tensor_shape()
-                .and_then(|shape| shape.last().copied());
-            last_dim == Some(FREQ_BINS as i64)
-        })
-        .expect("model has a mask output");
-    let state = outputs
-        .iter()
-        .find(|output| output.name() != mask.name())
-        .expect("model has a state output");
-    (mask.name().to_owned(), state.name().to_owned())
+        .position(|shape| shape.last() == Some(&FREQ_BINS))
 }
 
 fn periodic_hann(len: usize) -> Vec<f32> {

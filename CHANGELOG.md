@@ -13,6 +13,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) standardına 
 - Mikrofon, sanal kablo ve bastırma gücü için ayar dosyası.
 - Tepsi menüsünden mikrofon seçimi. Böylece sanal mikrofon Windows'un varsayılan mikrofonu yapılabilir.
 - Usul aynı anda yalnızca bir kez açılabilir.
+- Tek dosya: usul.exe dışında hiçbir şey gerekmez, Visual C++ paketi de kurulmasına gerek yok.
 - Tepsi menüsünde "Windows açılışında başlat" seçeneği.
 - Olup biteni kaydeden bir günlük dosyası. Tepsi menüsündeki "Günlüğü aç" ile açılır.
 - Ses işleme beklenmedik bir hatayla durursa Usul kendini yeniden başlatır.
