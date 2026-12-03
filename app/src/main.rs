@@ -4,6 +4,7 @@
 mod audio;
 mod autostart;
 mod cable;
+mod clock;
 mod config;
 mod denoiser;
 mod pipeline;

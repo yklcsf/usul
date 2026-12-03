@@ -1,6 +1,7 @@
 //! Captures the microphone, runs the pipeline and hands the result to the virtual cable.
 
 use crate::cable::Cable;
+use crate::clock::ClockMatch;
 use crate::config::Config;
 use crate::denoiser::Denoiser;
 use crate::pipeline::Pipeline;
@@ -10,9 +11,13 @@ use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Silence queued before playback starts, to absorb capture/playback timing jitter.
-const TARGET_BUFFER_MS: u32 = 20;
-/// When the queue grows past this (the two device clocks drift), it is trimmed back to the target.
+/// Audio kept waiting for playback just before each microphone packet arrives, so playback never
+/// runs dry while waiting for the next one. Clock matching holds the queue around this length.
+const TARGET_BUFFER_MS: u32 = 8;
+/// Silence queued when playback starts. More than the target, because the first microphone audio
+/// takes a moment to arrive; clock matching then brings the queue down to the target.
+const STARTUP_BUFFER_MS: u32 = 20;
+/// Safety net: if the queue still grows past this (playback stalled), it is trimmed to the target.
 const MAX_BUFFER_MS: u32 = 40;
 /// Room in the queue beyond the maximum, so capture never has to drop samples.
 const QUEUE_CAPACITY_MS: u32 = 500;
@@ -57,12 +62,16 @@ impl Engine {
         let frames_for = |ms: u32| (output_rate * ms / 1000) as usize;
         let (mut producer, mut consumer) =
             rtrb::RingBuffer::<f32>::new(frames_for(QUEUE_CAPACITY_MS));
-        for _ in 0..frames_for(TARGET_BUFFER_MS) {
-            producer.push(0.0).expect("queue is larger than the target");
+        for _ in 0..frames_for(STARTUP_BUFFER_MS) {
+            producer
+                .push(0.0)
+                .expect("queue is larger than the startup buffer");
         }
 
         let mut pipeline = Pipeline::new(Denoiser::new(config.strength)?, input_rate, output_rate)?;
-        let mut mono = Vec::new();
+        let mut clock = ClockMatch::new(output_rate, frames_for(TARGET_BUFFER_MS))?;
+        let capacity = producer.buffer().capacity();
+        let (mut mono, mut cleaned) = (Vec::new(), Vec::new());
         let processing_failure = Arc::clone(&failure);
         let input_stream = input.build_input_stream(
             input_config.config(),
@@ -72,10 +81,18 @@ impl Engine {
                     data.chunks(input_channels)
                         .map(|frame| frame.iter().sum::<f32>() / input_channels as f32),
                 );
+                cleaned.clear();
+                let queued = capacity - producer.slots();
                 // A full queue means playback stopped; dropping samples is the only option.
-                let result = pipeline.push(&mono, denoise.load(Ordering::Relaxed), |sample| {
-                    let _ = producer.push(sample);
-                });
+                let result = pipeline
+                    .push(&mono, denoise.load(Ordering::Relaxed), |sample| {
+                        cleaned.push(sample);
+                    })
+                    .and_then(|()| {
+                        clock.push(&cleaned, queued, |sample| {
+                            let _ = producer.push(sample);
+                        })
+                    });
                 if let Err(err) = result {
                     record(&processing_failure, format!("İşleme hatası: {err}"));
                 }
