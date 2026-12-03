@@ -2,11 +2,13 @@
 
 use crate::denoiser::{self, Denoiser};
 use audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Fft, FixedSync, Resampler};
+use rubato::{Fft, FixedSync, Resampler, WindowFunction};
 use std::error::Error;
 
-/// Resampler chunk length, as a fraction of a second (10 ms).
-const CHUNKS_PER_SECOND: usize = 100;
+/// Each resampler chunk is split into this many FFT blocks. More blocks mean less delay
+/// (2 gives about 2 ms per resampler instead of 4) at the cost of a slightly softer filter.
+const RESAMPLER_SUB_CHUNKS: usize = 2;
+const RESAMPLER_WINDOW: WindowFunction = WindowFunction::BlackmanHarris2;
 
 pub struct Pipeline {
     denoiser: Denoiser,
@@ -25,19 +27,26 @@ impl Pipeline {
         input_rate: u32,
         output_rate: u32,
     ) -> Result<Self, Box<dyn Error>> {
+        // Both resamplers work in steps of one model hop, so no stage waits for another to
+        // gather a bigger chunk.
         let model_rate = denoiser::SAMPLE_RATE as usize;
-        let downsampler = Fft::new(
+        let hop = denoiser::HOP_LEN;
+        let downsampler = Fft::new_custom(
             input_rate as usize,
             model_rate,
-            input_rate as usize / CHUNKS_PER_SECOND,
+            input_rate as usize * hop / model_rate,
+            RESAMPLER_SUB_CHUNKS,
             1,
+            RESAMPLER_WINDOW,
             FixedSync::Input,
         )?;
-        let upsampler = Fft::new(
+        let upsampler = Fft::new_custom(
             model_rate,
             output_rate as usize,
-            model_rate / CHUNKS_PER_SECOND,
+            hop,
+            RESAMPLER_SUB_CHUNKS,
             1,
+            RESAMPLER_WINDOW,
             FixedSync::Input,
         )?;
         let scratch_len = downsampler

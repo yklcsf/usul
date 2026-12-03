@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 /// Silence queued before playback starts, to absorb capture/playback timing jitter.
 const TARGET_BUFFER_MS: u32 = 20;
 /// When the queue grows past this (the two device clocks drift), it is trimmed back to the target.
-const MAX_BUFFER_MS: u32 = 80;
+const MAX_BUFFER_MS: u32 = 40;
 /// Room in the queue beyond the maximum, so capture never has to drop samples.
 const QUEUE_CAPACITY_MS: u32 = 500;
 /// A microphone whose name contains this is the virtual cable itself; reading it would loop our own output.

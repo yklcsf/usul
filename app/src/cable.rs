@@ -12,8 +12,8 @@ use std::thread::JoinHandle;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE, AUDCLNT_SHAREMODE_EXCLUSIVE,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_SHAREMODE,
+    AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, DEVICE_STATE_ACTIVE, IAudioClient, IAudioRenderClient,
     IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
     WAVEFORMATEXTENSIBLE_0, eRender,
@@ -36,9 +36,14 @@ const MMCSS_TASK: PCWSTR = w!("Pro Audio");
 const WAKE_TIMEOUT_MS: u32 = 200;
 /// Buffer asked for in shared mode, in 100-nanosecond units (20 ms).
 const SHARED_BUFFER_DURATION: i64 = 200_000;
+/// Exclusive-mode buffer, in 100-nanosecond units (4 ms; Windows' default would be 10 ms).
+/// Raised to the device's minimum if that is larger.
+const EXCLUSIVE_PERIOD: i64 = 40_000;
 /// Largest 24-bit sample value.
 const INT24_MAX: f32 = 8_388_607.0;
 const VB_CABLE_DOWNLOAD: &str = "https://vb-audio.com/Cable/";
+const CABLE_BUSY: &str =
+    "Sanal kabloyu başka bir program kullanıyor. Serbest kalınca Usul devam eder.";
 
 /// Writes interleaved samples for the next stretch of playback.
 pub type Fill = Box<dyn FnMut(&mut [f32]) + Send>;
@@ -207,7 +212,15 @@ impl Stream {
             .ok_or_else(|| {
                 format!("\"{name_part}\" bulunamadı. VB-CABLE kurulu mu? İndirme sayfası: {VB_CABLE_DOWNLOAD}")
             })?;
-        Self::open_device(&device).map_err(|err| err.to_string())
+        Self::open_device(&device).map_err(|err| {
+            // The cable's inputs share one pipe, so a program using "CABLE In 16ch" also
+            // locks this one. The tray keeps retrying until it is free.
+            if err.code() == AUDCLNT_E_DEVICE_IN_USE {
+                CABLE_BUSY.to_owned()
+            } else {
+                err.to_string()
+            }
+        })
     }
 
     fn open_device(device: &IMMDevice) -> windows::core::Result<Self> {
@@ -250,8 +263,9 @@ impl Stream {
             let client = activate(device)?;
             let mut flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
             let (duration, period) = if exclusive {
-                let mut period = 0;
-                client.GetDevicePeriod(Some(&mut period), None)?;
+                let mut minimum = 0;
+                client.GetDevicePeriod(None, Some(&mut minimum))?;
+                let period = EXCLUSIVE_PERIOD.max(minimum);
                 (period, period)
             } else {
                 flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
