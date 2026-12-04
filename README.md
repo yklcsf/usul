@@ -2,6 +2,8 @@
 
 **Sadece sesin.**
 
+![Usul'un simgesi: açık, kapalı ve sorun var durumlarında](assets/status-icons.png)
+
 Usul, Windows için bir mikrofon gürültü bastırma uygulaması. Klavye tıkırtısını, fan ve klima uğultusunu, sokak sesini ve evdeki konuşmaları ayıklar. Karşı tarafa yalnızca senin sesin ulaşır.
 
 Temizlenen ses bir sanal mikrofona gider. Discord, Zoom, Teams, OBS ya da oyunlarda bu mikrofonu bir kez seçmen yeterli.
@@ -36,6 +38,8 @@ AMD Software'in gürültü bastırma özelliği iyi çalışır, ama ona güvenm
 3. Mikrofon seçtirmeyen programlar için Windows ses ayarlarında **CABLE Output**'u varsayılan mikrofon ve varsayılan iletişim cihazı yap.
 
 Simgeye sol tıklamak gürültü bastırmayı açıp kapatır. Sağ tıklama menüsünde şunlar var:
+
+![Usul'un sağ tıklama menüsü](assets/tray-menu.png)
 
 | | |
 |---|---|
