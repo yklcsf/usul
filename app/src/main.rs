@@ -11,6 +11,7 @@ mod icon;
 mod log;
 mod pipeline;
 mod tray;
+mod version;
 
 use std::process::ExitCode;
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};

@@ -3,7 +3,7 @@
 Bu projedeki önemli değişiklikler burada tutulur.
 Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) standardına dayanır. Sürüm numaraları yıl.sürüm.düzeltme düzenindedir (örneğin 27.1, 27.1.1).
 
-## [Yayınlanmadı]
+## [27.1] - 2026-12-19
 
 İlk sürüm.
 

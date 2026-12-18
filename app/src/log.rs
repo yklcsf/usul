@@ -2,6 +2,7 @@
 //! Only events are written (start, status changes, device formats, crashes), never per-sample data.
 
 use crate::config;
+use crate::version;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -30,7 +31,7 @@ pub fn init() {
     {
         let _ = fs::rename(&path, path.with_file_name(OLD_LOG_FILE_NAME));
     }
-    write(&format!("Usul {} started", version()));
+    write(&format!("Usul {} started", version::text()));
 
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -48,25 +49,6 @@ pub fn write(message: &str) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{} {message}", timestamp());
     }
-}
-
-/// The version as Usul writes it: "27.1", "27.1.1", "27.1-pre1" (the patch number only when
-/// it is not zero).
-fn version() -> String {
-    let patch = env!("CARGO_PKG_VERSION_PATCH");
-    let pre = env!("CARGO_PKG_VERSION_PRE");
-    let mut text = format!(
-        "{}.{}",
-        env!("CARGO_PKG_VERSION_MAJOR"),
-        env!("CARGO_PKG_VERSION_MINOR")
-    );
-    if patch != "0" {
-        text = format!("{text}.{patch}");
-    }
-    if !pre.is_empty() {
-        text = format!("{text}-{pre}");
-    }
-    text
 }
 
 fn timestamp() -> String {

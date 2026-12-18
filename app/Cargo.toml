@@ -1,6 +1,6 @@
 [package]
 name = "usul"
-version = "27.1.0-pre1"
+version = "27.1.0"
 edition = "2024"
 
 [dependencies]
